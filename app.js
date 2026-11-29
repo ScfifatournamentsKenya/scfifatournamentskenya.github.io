@@ -91,15 +91,59 @@ async function viewProfile(id) {
   }
   window.scrollTo(0, 0);
 }
-async function isAdmin() {
-  const {data: {session}} = await db.auth.getSession();
-  if (!session) return false;
-  const {data, error} = await db.from('admins').select('user_id')
-    .eq('user_id', session.user.id).maybeSingle();
-  return !error && Boolean(data);
+async function checkAdmin() {
+  const {data: {session}, error: sessionError} = await db.auth.getSession();
+  let organizer;
+  let lookupError = sessionError;
+  if (session && !lookupError) {
+    const result = await db.from('admins').select('user_id')
+      .eq('user_id', session.user.id).maybeSingle();
+    organizer = result.data;
+    lookupError = result.error;
+  }
+
+  admin = Boolean(organizer);
+  $('adminContent').classList.toggle('hidden', !admin);
+  $('loginForm').classList.toggle('hidden', admin);
+
+  if (lookupError) {
+    message('adminNotice', 'Could not verify organizer access. Please try again.');
+  } else if (admin) {
+    message('adminNotice', 'Organizer signed in.');
+    await loadAdmin();
+  } else if (session) {
+    message('adminNotice', 'Organizer account required.');
+    await db.auth.signOut();
+  }
 }
-async function checkAdmin(){admin=await isAdmin();$('adminContent').classList.toggle('hidden',!admin);$('loginForm').classList.toggle('hidden',admin);if(admin){message('adminNotice','Organizer signed in.');await loadAdmin()}else message('adminNotice','Organizer account required.');}
-$('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const {error}=await db.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error){message('adminNotice',error.message);return}await checkAdmin();if(!admin)await db.auth.signOut()};
+
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const button = event.currentTarget.querySelector('button[type="submit"], button');
+  button.disabled = true;
+  message('adminNotice', 'Signing in…');
+
+  try {
+    const {error} = await db.auth.signInWithPassword({
+      email: String(form.get('email')).trim(),
+      password: form.get('password')
+    });
+    if (error) {
+      const connectionError = error.name === 'AuthRetryableFetchError';
+      message('adminNotice', connectionError
+        ? 'Could not reach Supabase sign-in. Check your connection and try again.'
+        : error.message);
+      return;
+    }
+    await checkAdmin();
+  } catch {
+    message('adminNotice', 'Could not complete organizer sign-in. Please try again.');
+  } finally {
+    button.disabled = false;
+  }
+};
+
 $('logout').onclick=async()=>{await db.auth.signOut();admin=false;registrations=[];window.scGamerMap={};$('registrationList').replaceChildren();resetTournamentEditor();$('adminContent').classList.add('hidden');$('loginForm').classList.remove('hidden');message('adminNotice','Signed out.')};
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.adminTab').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab))});
 let registrations=[];
